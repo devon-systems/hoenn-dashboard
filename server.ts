@@ -1,8 +1,13 @@
 const node = 'cluster="hoenn",job="node"';
 const root = node + ',mountpoint="/"';
+const mac = 'cluster="hoenn",job="macmon"';
 const metrics = {
-  cpu: `100 * (1 - avg by(host) (rate(node_cpu_seconds_total{${node},mode="idle"}[5m])))`,
-  memory: `100 * (1 - node_memory_MemAvailable_bytes{${node}} / node_memory_MemTotal_bytes{${node}})`,
+  cpu: `100 * (1 - avg by(host) (rate(node_cpu_seconds_total{${node},mode="idle"}[5m]))) or 100 * avg_over_time(macmon_cpu_active_ratio{${mac}}[5m])`,
+  memory: `100 * (1 - node_memory_MemAvailable_bytes{${node}} / node_memory_MemTotal_bytes{${node}}) or 100 * macmon_memory_ram_used_bytes{${mac}} / macmon_memory_ram_total_bytes{${mac}}`,
+  gpu: `100 * macmon_gpu_active_ratio{${mac}}`,
+  power: `macmon_sys_power_watts{${mac}}`,
+  temperature: `macmon_cpu_temp_celsius{${mac}}`,
+  pressure: `macmon_memory_pressure_percent{${mac}}`,
   disk: `max by(host) (100 * (1 - node_filesystem_avail_bytes{${root}} / node_filesystem_size_bytes{${root}}))`,
   load: `node_load1{${node}}`,
   cores: `count by(host) (node_cpu_seconds_total{${node},mode="idle"})`,

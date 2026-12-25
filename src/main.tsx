@@ -11,10 +11,6 @@ import {
   MemoryStick,
   HardDrive,
   Gauge,
-  Thermometer,
-  Zap,
-  Microchip,
-  ChartNoAxesCombined,
   Server,
   Clock3,
 } from "lucide-react";
@@ -45,49 +41,19 @@ const metrics = [
     id: "memory",
     label: "Memory",
     icon: MemoryStick,
-    detail: "Used RAM · macmon on macOS, total minus available on Linux",
+    detail: "Used RAM · active, wired and compressed on macOS",
   },
   {
     id: "disk",
     label: "Disk",
     icon: HardDrive,
-    detail: "Root filesystem · space in use",
+    detail: "Space in use · root filesystem or macOS Data volume",
   },
   {
     id: "load",
     label: "Load",
     icon: Gauge,
-    detail: "Runnable and waiting tasks · 1 min average",
-  },
-];
-const appleMetrics = [
-  {
-    id: "gpu",
-    label: "GPU",
-    icon: Microchip,
-    detail: "Apple Silicon · GPU active time",
-    unit: "%",
-  },
-  {
-    id: "power",
-    label: "Power",
-    icon: Zap,
-    detail: "Apple Silicon · total system power",
-    unit: " W",
-  },
-  {
-    id: "temperature",
-    label: "CPU temp",
-    icon: Thermometer,
-    detail: "Apple Silicon · average CPU temperature",
-    unit: "°C",
-  },
-  {
-    id: "pressure",
-    label: "Pressure",
-    icon: ChartNoAxesCombined,
-    detail: "Apple Silicon · memory pressure",
-    unit: "%",
+    detail: "1 min average",
   },
 ];
 const colors = ["#008c71", "#3464d9", "#e84758", "#9748c7", "#c06400", "#238ca8"];
@@ -129,17 +95,12 @@ function clock(t: number, day = false) {
 
 function History({ data }: { data: Snapshot }) {
   const [params, setParams] = useSearchParams();
-  const available = appleMetrics.some((m) => data.rows[m.id]?.length)
-    ? [...metrics, ...appleMetrics]
-    : metrics;
-  const metric = available.find((m) => m.id === params.get("metric")) ?? metrics[0];
+  const metric = metrics.find((m) => m.id === params.get("metric")) ?? metrics[0];
   const host = params.get("host") ?? "";
   function select(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
-    if (key === "metric" && !data.rows[value].some((s) => s.name === host))
-      next.delete("host");
     setParams(next);
   }
   const [cursor, setCursor] = useState<number>();
@@ -148,9 +109,8 @@ function History({ data }: { data: Snapshot }) {
   const lines = data.rows[metric.id].filter((s) => !selected || selected === s.name);
   const { end, seconds, step } = data;
   const start = end - seconds;
-  const appleMetric = appleMetrics.find((m) => m.id === metric.id);
-  const suffix = appleMetric?.unit ?? (metric.id === "load" ? "" : "%");
-  const percent = suffix === "%";
+  const percent = metric.id !== "load";
+  const suffix = percent ? "%" : "";
   const high = percent
     ? 100
     : Math.max(
@@ -165,7 +125,7 @@ function History({ data }: { data: Snapshot }) {
     <>
       <section className="panel">
         <div className="grid grid-cols-4 border-b border-slate-200">
-          {available.map((m) => (
+          {metrics.map((m) => (
             <button
               key={m.id}
               className="metric"
@@ -181,29 +141,23 @@ function History({ data }: { data: Snapshot }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2>
-                {metric.label} {appleMetric ? "" : percent ? "usage" : "average"}
+                {metric.label} {percent ? "usage" : "average"}
               </h2>
               <p>{metric.detail}</p>
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {hosts.map(
-                (name, i) =>
-                  (data.rows[metric.id].some((s) => s.name === name) ||
-                    selected === name) && (
-                    <button
-                      key={name}
-                      className="legend"
-                      aria-pressed={selected === name}
-                      onClick={() => select("host", selected === name ? "" : name)}
-                      style={{ opacity: selected && selected !== name ? 0.5 : 1 }}
-                    >
-                      <i style={{ background: colors[i % colors.length] }} />
-                      {name}
-                      {appleMetric &&
-                        " " + format(current(data, metric.id, name), suffix)}
-                    </button>
-                  ),
-              )}
+              {hosts.map((name, i) => (
+                <button
+                  key={name}
+                  className="legend"
+                  aria-pressed={selected === name}
+                  onClick={() => select("host", selected === name ? "" : name)}
+                  style={{ opacity: selected && selected !== name ? 0.5 : 1 }}
+                >
+                  <i style={{ background: colors[i % colors.length] }} />
+                  {name}
+                </button>
+              ))}
             </div>
           </div>
           <div
@@ -259,9 +213,7 @@ function History({ data }: { data: Snapshot }) {
             </svg>
             {!lines.length && (
               <div className="absolute inset-0 grid place-items-center">
-                {selected
-                  ? `No ${metric.label} samples for ${selected}`
-                  : "No samples for this period"}
+                No samples for this period
               </div>
             )}
             {cursor != null && (
@@ -352,12 +304,6 @@ function History({ data }: { data: Snapshot }) {
             </tbody>
           </table>
         </div>
-        {available.length > metrics.length && (
-          <p className="px-5 py-3 border-t border-slate-200">
-            macmon doesn’t report core count, disk capacity or load average. Select an
-            Apple Silicon metric above for Mac hardware history.
-          </p>
-        )}
       </section>
     </>
   );

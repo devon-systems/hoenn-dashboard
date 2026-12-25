@@ -1,3 +1,12 @@
+import { startAgents } from "./agents";
+const accounting = startAgents();
+const group =
+  'cluster="hoenn",job="t3",agent=~"codex|claude|opencode|antigravity|grok|cursor|muse|server|electron|other"';
+const agents = {
+  cpu: `sum by(host,agent) (t3_process_group_cpu_percent{${group}})`,
+  memory: `sum by(host,agent) (t3_process_group_resident_bytes{${group}}) / 1048576`,
+  processes: `sum by(host,agent) (t3_process_group_count{${group}})`,
+};
 const node = 'cluster="hoenn",job="node"';
 const root = node + ',mountpoint=~"/|/System/Volumes/Data"';
 const darwin = node + ',os="darwin"';
@@ -70,26 +79,41 @@ async function snapshot(view: string, seconds: number) {
       )
       .sort((a, b) => b.time - a.time);
   }
-  const history = view === "hosts";
+  const history = view !== "pods";
   const step = Math.max(60, seconds / 240);
   const rows = await Promise.all(
-    Object.entries(history ? metrics : pods).map(async ([key, expr]) => {
-      const series = await query<Series>(
-        history ? "/api/v1/query_range" : "/api/v1/query",
-        history
-          ? { ...interval, step: String(step), query: expr }
-          : { query: expr, time: interval.end },
-      );
-      return [
-        key,
-        series.map(({ metric, values, value }) => ({
-          name: history ? metric.host : metric.namespace + "/" + metric.pod,
-          points: (history ? values : [value]).map(([t, v]) => [t, Number(v)]),
-        })),
-      ] as const;
-    }),
+    Object.entries(view === "agents" ? agents : history ? metrics : pods).map(
+      async ([key, expr]) => {
+        const series = await query<Series>(
+          history ? "/api/v1/query_range" : "/api/v1/query",
+          history
+            ? { ...interval, step: String(step), query: expr }
+            : { query: expr, time: interval.end },
+        );
+        return [
+          key,
+          series.map(({ metric, values, value }) => ({
+            name:
+              view === "agents"
+                ? metric.agent
+                : history
+                  ? metric.host
+                  : metric.namespace + "/" + metric.pod,
+            host: view === "agents" ? metric.host : undefined,
+            points: (history ? values : [value]).map(([t, v]) => [t, Number(v)]),
+          })),
+        ] as const;
+      },
+    ),
   );
-  return { end, step, seconds, rows: Object.fromEntries(rows) };
+  return {
+    end,
+    step,
+    seconds,
+    usage:
+      view === "agents" ? (accounting?.summary(end - seconds, end) ?? []) : undefined,
+    rows: Object.fromEntries(rows),
+  };
 }
 const cache = new Map<string, { until: number; data: Promise<unknown> }>();
 Bun.serve({
@@ -99,7 +123,7 @@ Bun.serve({
   async fetch(req) {
     const { pathname, searchParams } = new URL(req.url);
     if (req.method !== "GET") return new Response(null, { status: 405 });
-    const match = pathname.match(/^\/api\/(hosts|pods|events)$/);
+    const match = pathname.match(/^\/api\/(hosts|pods|events|agents)$/);
     if (match) {
       const view = match[1];
       const seconds = ranges.get(
@@ -124,7 +148,7 @@ Bun.serve({
     }
     const file = /^\/assets\/[\w.-]+$/.test(pathname)
       ? pathname
-      : ["/", "/pods", "/events"].includes(pathname)
+      : ["/", "/pods", "/events", "/agents"].includes(pathname)
         ? "/index.html"
         : null;
     if (!file) return new Response(null, { status: 404 });

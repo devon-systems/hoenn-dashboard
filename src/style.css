@@ -304,12 +304,12 @@ article p {
   nav {
     height: auto;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     padding-top: 12px;
     gap: 6px;
   }
   .brand {
-    grid-column: span 2;
+    grid-column: span 3;
   }
   nav a {
     order: 2;
@@ -318,7 +318,7 @@ article p {
     height: 42px;
   }
   nav a svg {
-    display: block;
+    display: none;
   }
   main {
     padding-top: 14px;

@@ -30,7 +30,8 @@ in
     bun run format:check
     bun run lint
     bun run typecheck
+    bun test
     bun run build
     mkdir $out
-    cp -r dist server.ts $out/
+    cp -r dist server.ts agents.ts collect.py $out/
   ''

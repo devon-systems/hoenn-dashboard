@@ -4,6 +4,7 @@ import { BrowserRouter, NavLink, useLocation, useSearchParams } from "react-rout
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  Bot,
   Boxes,
   ScrollText,
   RefreshCw,
@@ -19,8 +20,21 @@ import "@fontsource-variable/nunito-sans";
 import "@fontsource/press-start-2p/latin-400.css";
 import "./style.css";
 
-type Series = { name: string; points: [number, number | null][] };
+type Series = { host?: string; name: string; points: [number, number | null][] };
+type Usage = {
+  agent: string;
+  turns: number | null;
+  complete: number | null;
+  input: number | null;
+  output: number | null;
+  cached: number | null;
+  runs: number | null;
+  failed: number | null;
+  duration: number | null;
+  wait: number | null;
+};
 type Snapshot = {
+  usage?: Usage[];
   end: number;
   step: number;
   seconds: number;
@@ -56,10 +70,38 @@ const metrics = [
     detail: "1 min average",
   },
 ];
+const agentMetrics = [
+  { id: "cpu", label: "CPU", icon: Cpu, detail: "100% represents one busy core" },
+  {
+    id: "memory",
+    label: "Memory",
+    icon: MemoryStick,
+    detail: "Resident memory in MiB",
+  },
+  {
+    id: "processes",
+    label: "Processes",
+    icon: Boxes,
+    detail: "Includes child processes",
+  },
+];
+const labels: Record<string, string> = {
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  claude: "Claude",
+  server: "T3 server",
+  electron: "Desktop",
+  other: "Other",
+  muse: "Muse",
+  grok: "Grok",
+  cursor: "Cursor",
+};
 const colors = ["#008c71", "#3464d9", "#e84758", "#9748c7", "#c06400", "#238ca8"];
 const ranges = ["1h", "6h", "24h", "7d", "30d"];
 const routes = [
   { url: "/", label: "Overview", icon: Activity, title: "Cluster overview" },
+  { url: "/agents", label: "Agents", icon: Bot, title: "Agent activity" },
   { url: "/pods", label: "Pods", icon: Boxes, title: "Pod usage" },
   {
     url: "/events",
@@ -93,9 +135,99 @@ function clock(t: number, day = false) {
   );
 }
 
-function History({ data }: { data: Snapshot }) {
+function count(value: number | null) {
+  return value == null ? "—" : value.toLocaleString();
+}
+function UsageTable({ usage }: { usage: Usage[] }) {
+  return (
+    <section className="panel">
+      <div className="px-5 py-4">
+        <h2>Cluster usage</h2>
+        <p>
+          All hosts · runs and turns counted once across handoffs. Cached input is
+          included in input.
+        </p>
+      </div>
+      {usage.length === 0 ? (
+        <p className="px-5 pb-5">No finished runs or turns reported in this period.</p>
+      ) : (
+        <div className="overflow-auto">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  "Harness",
+                  "Runs",
+                  "Failed",
+                  "Avg run",
+                  "Avg wait",
+                  "Input",
+                  "Cached",
+                  "Output",
+                  "Complete turns",
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {usage.map((u) => (
+                <tr key={u.agent}>
+                  <td>{labels[u.agent]}</td>
+                  <td>{count(u.runs)}</td>
+                  <td>{count(u.failed)}</td>
+                  <td>{format(u.duration, "s")}</td>
+                  <td>{format(u.wait, "s")}</td>
+                  <td>{count(u.input)}</td>
+                  <td>{count(u.cached)}</td>
+                  <td>{count(u.output)}</td>
+                  <td>{u.turns ? count(u.complete) + " / " + count(u.turns) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {usage.some((u) => u.turns !== u.complete) && (
+        <p className="px-5 py-3">
+          Token totals include partial reports. Complete turns shows how many turns
+          reported full usage.
+        </p>
+      )}
+    </section>
+  );
+}
+function resourceData(data: Snapshot, machine: string): Snapshot {
+  const rows = Object.entries(data.rows).map(([key, series]) => {
+    const totals = new Map<string, Map<number, number>>();
+    for (const s of series) {
+      if (machine && s.host !== machine) continue;
+      const name = labels[s.name] ?? s.name;
+      const points = totals.get(name) ?? new Map<number, number>();
+      for (const [t, v] of s.points)
+        if (v !== null) points.set(t, (points.get(t) ?? 0) + v);
+      totals.set(name, points);
+    }
+    return [
+      key,
+      Array.from(totals, ([name, points]) => ({
+        name,
+        points: Array.from(points).sort(([a], [b]) => a - b),
+      })),
+    ];
+  });
+  return { ...data, rows: Object.fromEntries(rows) };
+}
+function History({ data: source }: { data: Snapshot }) {
   const [params, setParams] = useSearchParams();
-  const metric = metrics.find((m) => m.id === params.get("metric")) ?? metrics[0];
+  const agents = source.usage !== undefined;
+  const options = agents ? agentMetrics : metrics;
+  const machines = [
+    ...new Set(source.rows.cpu.map((s) => s.host).filter((h): h is string => !!h)),
+  ].sort();
+  const machine = machines.find((h) => h === params.get("machine")) ?? "";
+  const data = agents ? resourceData(source, machine) : source;
+  const metric = options.find((m) => m.id === params.get("metric")) ?? options[0];
   const host = params.get("host") ?? "";
   function select(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -109,8 +241,8 @@ function History({ data }: { data: Snapshot }) {
   const lines = data.rows[metric.id].filter((s) => !selected || selected === s.name);
   const { end, seconds, step } = data;
   const start = end - seconds;
-  const percent = metric.id !== "load";
-  const suffix = percent ? "%" : "";
+  const percent = !agents && metric.id !== "load";
+  const suffix = percent || metric.id === "cpu" ? "%" : "";
   const high = percent
     ? 100
     : Math.max(
@@ -123,9 +255,30 @@ function History({ data }: { data: Snapshot }) {
     cursor == null ? end : start + Math.round((cursor * seconds) / step) * step;
   return (
     <>
+      {source.usage && <UsageTable usage={source.usage} />}
       <section className="panel">
-        <div className="grid grid-cols-4 border-b border-slate-200">
-          {metrics.map((m) => (
+        {agents && (
+          <div className="flex items-center justify-between gap-3 px-5 py-4">
+            <h2>Live resources</h2>
+            <select
+              className="rounded-lg border p-2 text-sm"
+              aria-label="Resource host"
+              value={machine}
+              onChange={(e) => select("machine", e.target.value)}
+            >
+              <option value="">All hosts</option>
+              {machines.map((h) => (
+                <option key={h}>{h}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div
+          className={
+            "grid border-b border-slate-200 " + (agents ? "grid-cols-3" : "grid-cols-4")
+          }
+        >
+          {options.map((m) => (
             <button
               key={m.id}
               className="metric"
@@ -141,7 +294,7 @@ function History({ data }: { data: Snapshot }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2>
-                {metric.label} {percent ? "usage" : "average"}
+                {metric.label} {agents ? "" : percent ? "usage" : "average"}
               </h2>
               <p>{metric.detail}</p>
             </div>
@@ -180,7 +333,9 @@ function History({ data }: { data: Snapshot }) {
               viewBox="0 0 1000 200"
               preserveAspectRatio="none"
               role="img"
-              aria-label={metric.label + " history by host"}
+              aria-label={
+                metric.label + (agents ? " history by agent" : " history by host")
+              }
             >
               {lines.map(({ name, points }) => {
                 let previous = 0;
@@ -240,71 +395,73 @@ function History({ data }: { data: Snapshot }) {
           </div>
         </div>
       </section>
-      <section className="panel">
-        <h2 className="flex gap-2 items-center px-5 py-4">
-          <Server size={20} />
-          Hosts <small>{hosts.length}</small>
-        </h2>
-        <div className="overflow-auto">
-          <table>
-            <thead>
-              <tr>
-                <th>Host</th>
-                <th>Cores</th>
-                {metrics.map((m) => (
-                  <th key={m.id}>{m.label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {hosts.map((name, i) => (
-                <tr key={name}>
-                  <td>
-                    <button
-                      className="legend"
-                      onClick={() => select("host", selected === name ? "" : name)}
-                      aria-pressed={name === selected}
-                    >
-                      <i style={{ background: colors[i % colors.length] }} />
-                      {name}
-                    </button>
-                  </td>
-                  <td>{current(data, "cores", name) ?? "—"}</td>
-                  {metrics.map((m) => {
-                    const v = current(data, m.id, name);
-                    return (
-                      <td key={m.id}>
-                        {m.id === "load" ? (
-                          format(v, "", 2)
-                        ) : (
-                          <div className="meter">
-                            {v != null && (
-                              <span>
-                                <b
-                                  style={{
-                                    width: v + "%",
-                                    background:
-                                      v >= 90
-                                        ? "#e84758"
-                                        : v >= 75
-                                          ? "#efa730"
-                                          : "#12b789",
-                                  }}
-                                />
-                              </span>
-                            )}
-                            {format(v, "%")}
-                          </div>
-                        )}
-                      </td>
-                    );
-                  })}
+      {agents ? null : (
+        <section className="panel">
+          <h2 className="flex gap-2 items-center px-5 py-4">
+            <Server size={20} />
+            Hosts <small>{hosts.length}</small>
+          </h2>
+          <div className="overflow-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>Cores</th>
+                  {metrics.map((m) => (
+                    <th key={m.id}>{m.label}</th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              </thead>
+              <tbody>
+                {hosts.map((name, i) => (
+                  <tr key={name}>
+                    <td>
+                      <button
+                        className="legend"
+                        onClick={() => select("host", selected === name ? "" : name)}
+                        aria-pressed={name === selected}
+                      >
+                        <i style={{ background: colors[i % colors.length] }} />
+                        {name}
+                      </button>
+                    </td>
+                    <td>{current(data, "cores", name) ?? "—"}</td>
+                    {metrics.map((m) => {
+                      const v = current(data, m.id, name);
+                      return (
+                        <td key={m.id}>
+                          {m.id === "load" ? (
+                            format(v, "", 2)
+                          ) : (
+                            <div className="meter">
+                              {v != null && (
+                                <span>
+                                  <b
+                                    style={{
+                                      width: v + "%",
+                                      background:
+                                        v >= 90
+                                          ? "#e84758"
+                                          : v >= 75
+                                            ? "#efa730"
+                                            : "#12b789",
+                                    }}
+                                  />
+                                </span>
+                              )}
+                              {format(v, "%")}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -398,7 +555,14 @@ function App() {
   const api =
     pathname === "/pods"
       ? "/api/pods"
-      : "/api" + (pathname === "/events" ? "/events" : "/hosts") + "?range=" + range;
+      : "/api" +
+        (pathname === "/events"
+          ? "/events"
+          : pathname === "/agents"
+            ? "/agents"
+            : "/hosts") +
+        "?range=" +
+        range;
   const { data, isFetching, isError, refetch, dataUpdatedAt } = useQuery<
     Snapshot | EventRow[]
   >({
@@ -484,8 +648,8 @@ function App() {
           </div>
         )}
         {data &&
-          (pathname === "/" && !Array.isArray(data) ? (
-            <History data={data} />
+          ((pathname === "/" || pathname === "/agents") && !Array.isArray(data) ? (
+            <History key={pathname} data={data} />
           ) : (
             <Details key={pathname} data={data} />
           ))}

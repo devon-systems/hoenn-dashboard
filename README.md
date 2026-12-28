@@ -4,7 +4,7 @@ A live host and pod monitor for Hoenn. Bun serves the Vite app and queries Prome
 
 Run `npm ci --ignore-scripts` and `bun run build`, then `MONITOR_HOST=mauville.hoenn bun start` on the Hoenn network. For hot reload, run `bun run dev` in a second terminal. Vite proxies API requests to the local Bun server.
 
-Run `bun run format:check`, `bun run lint`, and `bun run typecheck` before committing. Hoenn pins this repository as a flake input and builds package.nix for Mauville. Use npm to update dependencies and commit package-lock.json. Nix verifies each tarball using the integrity hash in that lockfile.
+Run `bun run format:check`, `bun run lint`, and `bun run typecheck` before committing. The image workflow tests and publishes ghcr.io/devon-systems/hoenn-dashboard:sha-<commit> on main. Hoenn pins the image by digest for Flux on Mauville. Use npm to update dependencies and commit package-lock.json.
 
 ## T3 agents
 

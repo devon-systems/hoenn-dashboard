@@ -20,7 +20,9 @@ const metrics = {
   ) or 100 * max by(host) (macmon_memory_ram_used_bytes{${mac}} / macmon_memory_ram_total_bytes{${mac}})`,
   disk: `max by(host) (100 * (1 - node_filesystem_avail_bytes{${root}} / node_filesystem_size_bytes{${root}}))`,
   load: `node_load1{${node}}`,
-  cores: `count by(host) (node_cpu_seconds_total{${node},mode="idle"})`,
+  // Core IDs are local to a package. Apple silicon has one thread per core.
+  cores: `count by(host) (group by(host,package,core) (node_cpu_info{${node},package!="",core!=""}))
+    or (count by(host) (node_cpu_seconds_total{${darwin},mode="idle"}) and on(host) node_uname_info{${darwin},machine="arm64"})`,
 };
 const containers =
   'cluster="hoenn",job="cadvisor",container!="",container!="POD",pod!=""';
